@@ -43,6 +43,47 @@ socialTitle: Cue Labs. We build stuff for DJs.
   const form = document.getElementById("signup");
   const msg  = document.getElementById("signup-msg");
 
+  function hasZeroBits(bytes, bits) {
+    let rem = bits;
+    for (let i = 0; i < bytes.length && rem > 0; i++) {
+      if (rem >= 8) { if (bytes[i] !== 0) return false; rem -= 8; }
+      else { return (bytes[i] >> (8 - rem)) === 0; }
+    }
+    return rem <= 0;
+  }
+
+  async function solveStamp(url) {
+    if (!window.crypto || !window.crypto.subtle) return null;
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { accept: "application/json" },
+      credentials: "omit",
+      mode: "cors",
+    });
+    if (!res.ok) return null;
+    const chal = await res.json().catch(() => null);
+    if (!chal || !chal.required || !chal.salt || !(chal.difficulty > 0)) return null;
+    const enc = new TextEncoder();
+    for (let base = 0; ; base += 64) {
+      const digests = await Promise.all(
+        Array.from({ length: 64 }, (_, i) =>
+          crypto.subtle.digest("SHA-256", enc.encode(`${chal.salt}:${base + i}`))
+        )
+      );
+      for (let j = 0; j < 64; j++) {
+        if (hasZeroBits(new Uint8Array(digests[j]), chal.difficulty)) {
+          return {
+            salt: chal.salt,
+            difficulty: chal.difficulty,
+            expires_at: chal.expires_at,
+            signature: chal.signature,
+            nonce: base + j,
+          };
+        }
+      }
+    }
+  }
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!form.reportValidity()) return;
@@ -54,10 +95,13 @@ socialTitle: Cue Labs. We build stuff for DJs.
 
     let res;
     try {
+      const challenge = await solveStamp(`${FORM_API}/api/challenge`);
+      const payload = { email: form.email.value.trim(), source: "cuelabs-homepage" };
+      if (challenge) payload.challenge = challenge;
       res = await fetch(`${FORM_API}/api/subscribe`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: form.email.value.trim(), source: "cuelabs-homepage" }),
+        body: JSON.stringify(payload),
       });
     } catch {
       msg.className = "signup-msg error";
