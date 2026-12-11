@@ -72,17 +72,28 @@ socialTitle: Cue Labs. We build stuff for DJs.
       );
       for (let j = 0; j < 64; j++) {
         if (hasZeroBits(new Uint8Array(digests[j]), chal.difficulty)) {
-          return {
+          const sol = {
             salt: chal.salt,
             difficulty: chal.difficulty,
             expires_at: chal.expires_at,
             signature: chal.signature,
             nonce: base + j,
           };
+          if (typeof chal.issued_at === "number") sol.issued_at = chal.issued_at;
+          return sol;
         }
       }
     }
   }
+
+  let challengePromise = null;
+  function ensureChallenge() {
+    if (!challengePromise) {
+      challengePromise = solveStamp(`${FORM_API}/api/challenge`).catch(() => null);
+    }
+    return challengePromise;
+  }
+  form.addEventListener("focusin", ensureChallenge);
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -95,7 +106,12 @@ socialTitle: Cue Labs. We build stuff for DJs.
 
     let res;
     try {
-      const challenge = await solveStamp(`${FORM_API}/api/challenge`);
+      let challenge = await ensureChallenge();
+      if (challenge && challenge.expires_at <= Date.now() + 5000) {
+        challengePromise = null;
+        challenge = await ensureChallenge();
+      }
+      challengePromise = null;
       const payload = { email: form.email.value.trim(), source: "cuelabs-homepage" };
       if (challenge) payload.challenge = challenge;
       res = await fetch(`${FORM_API}/api/subscribe`, {
